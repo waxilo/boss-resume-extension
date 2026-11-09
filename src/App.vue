@@ -353,12 +353,21 @@ const syncLabel: Record<BossResumeDocument["syncState"], string> = {
   "local-dirty": "本地已修改",
 };
 
-const saveText = computed(() => ({
-  saved: "已保存到本地",
-  saving: "正在保存…",
-  error: "保存失败",
-  unsaved: "等待自动保存",
-})[saveState.value]);
+/** 顶部标签：保存进行中/失败优先提示，本地已保存时改为展示与直聘的同步状态。 */
+const saveText = computed(() => {
+  if (saveState.value === "saved") {
+    const sync = current.value?.syncState;
+    if (sync === "synced") return "已上传到 BOSS";
+    if (sync === "local-dirty") return "本地已修改";
+    return "已保存到本地";
+  }
+  return { saving: "正在保存…", error: "保存失败", unsaved: "等待自动保存" }[saveState.value];
+});
+
+/** 标签配色：本地已保存但内容和直聘不一致时用提示色。 */
+const saveTone = computed(() =>
+  saveState.value === "saved" && current.value?.syncState === "local-dirty" ? "dirty" : saveState.value,
+);
 
 const validationIssues = computed(() => current.value ? validateResume(current.value).issues : []);
 
@@ -519,7 +528,7 @@ onBeforeUnmount(() => {
         <div><strong>求职档案</strong><small>LOCAL RESUME STUDIO</small></div>
       </div>
       <div v-if="view === 'editor'" class="header-actions">
-        <span class="save-state" :class="`save-state--${saveState}`" aria-live="polite">{{ saveText }}</span>
+        <span class="save-state" :class="`save-state--${saveTone}`" aria-live="polite">{{ saveText }}</span>
         <button class="button button--quiet" type="button" @click="showRecordingDialog = true">附件同步调研</button>
         <button v-if="current" class="button button--quiet" type="button" @click="showOnlineSync = true">同步在线简历</button>
         <button class="button button--quiet" type="button" @click="duplicateResume()">复制</button>
@@ -578,24 +587,23 @@ onBeforeUnmount(() => {
         <AiChat v-show="editorMode === 'ai'" v-model:materials="aiMaterials" :resume="current" :settings="aiSettings" @apply="applyAiResume" @open-settings="showAiSettings = true" />
       </div>
       <section class="preview-col" :class="{ 'preview-col--collapsed': previewCollapsed }" aria-label="简历预览">
-        <div class="preview-head">
-          <span class="preview-head__title">预览</span>
-          <button
-            class="preview-toggle"
-            type="button"
-            aria-controls="resume-preview"
-            :aria-expanded="!previewCollapsed"
-            :aria-label="previewCollapsed ? '展开预览' : '收起预览'"
-            :title="previewCollapsed ? '展开预览' : '收起预览'"
-            @click="previewCollapsed = !previewCollapsed"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-          </button>
-        </div>
         <div id="resume-preview" class="preview-scroll" :inert="previewCollapsed">
           <ResumePreview :resume="current" @edit="editSection" />
         </div>
       </section>
+      <button
+        class="preview-handle"
+        :class="{ 'preview-handle--collapsed': previewCollapsed }"
+        type="button"
+        aria-controls="resume-preview"
+        :aria-expanded="!previewCollapsed"
+        :aria-label="previewCollapsed ? '展开预览' : '收起预览'"
+        :title="previewCollapsed ? '展开预览' : '收起预览'"
+        @click="previewCollapsed = !previewCollapsed"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <span>预览</span>
+      </button>
     </section>
 
     <AiSettingsDialog v-if="showAiSettings" :settings="aiSettings" @save="saveAiSettings" @close="showAiSettings = false" />

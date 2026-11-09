@@ -77,7 +77,7 @@ a { color: var(--accent-text); }
 .header-actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .header-actions .button { white-space: nowrap; }
 .save-state { margin-right: 4px; padding: 4px 10px; border-radius: 999px; color: var(--ok); background: var(--ok-soft); font-size: 12px; }
-.save-state--saving, .save-state--unsaved { color: var(--warn); background: var(--warn-soft); }
+.save-state--saving, .save-state--unsaved, .save-state--dirty { color: var(--warn); background: var(--warn-soft); }
 .save-state--error { color: var(--danger); background: var(--danger-soft); }
 
 /* ---------- 按钮 ---------- */
@@ -157,10 +157,11 @@ a.button { text-decoration: none; }
 /*
  * 三段式：菜单 | 表单 | 预览；AI 模式两段：对话 | 预览。各栏独立滚动，预览常驻。
  * 左栏宽度在编辑 / AI 两种模式下保持一致：宽度只由 --composer-w 决定，切换模式不会跳动。
- * 预览可收起：收起时左栏长满，右栏缩成一条窄边；两个方向都只过渡宽度，不整页重排。
+ * 预览可收起：右侧贴边小把手切换展开/收起；收起时左栏长满，只过渡宽度，不整页重排。
  */
 .editor-view {
   --composer-w: 760px; --nav-w: 216px;
+  position: relative;
   height: calc(100vh - var(--header-h)); padding: 20px 24px;
   display: flex; gap: 20px;
 }
@@ -182,23 +183,21 @@ a.button { text-decoration: none; }
   border: 1px solid var(--line); border-radius: var(--radius-lg); background: #eef1f5;
   transition: flex-basis .32s cubic-bezier(.32, .72, 0, 1), flex-grow .32s cubic-bezier(.32, .72, 0, 1), flex-shrink .32s cubic-bezier(.32, .72, 0, 1);
 }
-.editor-view--preview-collapsed .preview-col { flex: 0 0 44px; }
-.preview-head {
-  flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 9px 0 18px;
-  border-bottom: 1px solid var(--line); background: rgba(255, 255, 255, .72);
-  transition: padding .32s cubic-bezier(.32, .72, 0, 1);
+/* 收起：右栏宽度归零，只剩始终守在右缘的悬浮小把手。 */
+.editor-view--preview-collapsed .preview-col { flex: 0 0 0px; border-color: transparent; background: transparent; }
+.preview-handle {
+  position: absolute; z-index: 2; top: 50%; right: 4px;
+  display: grid; place-items: center; gap: 8px;
+  width: 24px; padding: 14px 0; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--text-2); background: var(--surface); box-shadow: var(--shadow);
+  font-size: 11px; cursor: pointer; transform: translateY(-50%);
+  transition: color .15s ease, border-color .15s ease;
 }
-.preview-head__title { flex: 1; min-width: 0; overflow: hidden; color: var(--text-2); font-size: 12px; font-weight: 600; white-space: nowrap; transition: opacity .18s ease; }
-.preview-toggle {
-  flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
-  border: 0; border-radius: 8px; color: var(--text-2); background: transparent;
-  transition: background .15s ease, color .15s ease;
-}
-.preview-toggle:hover { color: var(--text); background: rgba(31, 41, 51, .06); }
-.preview-toggle svg { width: 15px; height: 15px; transition: transform .32s cubic-bezier(.32, .72, 0, 1); }
-.preview-col--collapsed .preview-head { padding: 0 7px; justify-content: center; }
-.preview-col--collapsed .preview-head__title { opacity: 0; }
-.preview-col--collapsed .preview-toggle svg { transform: rotate(180deg); }
+.preview-handle:hover { color: var(--accent-text); border-color: var(--accent); }
+/* 展开时箭头朝右（收起方向），收起时朝左（展开方向）。 */
+.preview-handle svg { width: 14px; height: 14px; }
+.preview-handle--collapsed svg { transform: rotate(180deg); }
+.preview-handle span { writing-mode: vertical-rl; letter-spacing: 2px; line-height: 1; }
 .preview-scroll { flex: 1; min-height: 0; overflow: auto; padding: 24px; transition: opacity .22s ease; }
 .preview-col--collapsed .preview-scroll { opacity: 0; pointer-events: none; }
 .preview-col .rp-page { margin: 0 auto; }
@@ -475,8 +474,7 @@ a.button { text-decoration: none; }
   .editor-view { height: auto; flex-direction: column; padding: 16px; }
   .composer, .editor-view--preview-collapsed .composer { flex: none; }
   .preview-col, .editor-view--preview-collapsed .preview-col { flex: none; width: 100%; }
-  .preview-toggle { display: none; }
-  .preview-head { display: none; }
+  .preview-handle { display: none; }
   .preview-scroll, .preview-col--collapsed .preview-scroll { overflow: visible; padding: 24px; opacity: 1; pointer-events: auto; }
   .composer-body { grid-template-columns: 1fr; }
   .editor-content, .editor-nav, .preview-col { overflow: visible; }
