@@ -19,6 +19,8 @@ export class AiError extends Error {}
 export interface ChatOptions {
   signal?: AbortSignal;
   maxTokens?: number;
+  /** 流式增量回调：received 为已收到的正文字数，text 为累计正文，用于界面显示「正在输出」。 */
+  onProgress?: (received: number, text: string) => void;
 }
 
 const STATUS_MESSAGE: Record<number, string> = {
@@ -68,7 +70,7 @@ type ChunkChoice = { delta?: { content?: unknown }; finish_reason?: unknown };
  * 读取 `chat.completion.chunk` 流：拼接 `choices[0].delta.content`，记录最后出现的 `finish_reason`。
  * `reasoning_content`（思维链）、`role` 声明、`choices: []` 的 usage 尾包都不计入正文；遇到 `[DONE]` 停止。
  */
-async function readStream(body: ReadableStream<Uint8Array>): Promise<Completion> {
+async function readStream(body: ReadableStream<Uint8Array>, onProgress?: ChatOptions["onProgress"]): Promise<Completion> {
   let content = "";
   let finishReason: string | undefined;
   for await (const data of readSseData(body)) {
@@ -78,9 +80,14 @@ async function readStream(body: ReadableStream<Uint8Array>): Promise<Completion>
     const error = errorMessageOf(chunk);
     if (error) throw new AiError(`AI 接口返回错误：${error.slice(0, 200)}`);
     const choice = (chunk as { choices?: ChunkChoice[] }).choices?.[0];
-    if (!choice) continue;
+    if (!choice) {
+      // usage / 心跳尾包也算「有响应」，让界面知道连接还活着
+      onProgress?.(content.length, content);
+      continue;
+    }
     if (typeof choice.delta?.content === "string") content += choice.delta.content;
     if (typeof choice.finish_reason === "string") finishReason = choice.finish_reason;
+    onProgress?.(content.length, content);
   }
   return { content, finishReason };
 }
@@ -127,10 +134,10 @@ export async function chatCompletion(settings: AiSettings, messages: ChatMessage
 
   try {
     const isStream = (response.headers.get("content-type") ?? "").includes("text/event-stream");
-    if (isStream && response.body) return await readStream(response.body);
+    if (isStream && response.body) return await readStream(response.body, options.onProgress);
     const text = await response.text();
     // 少数网关返回 SSE 却不带 content-type，按开头兜底判断
-    if (/^\s*(data|:)/.test(text)) return await readStream(new Response(text).body!);
+    if (/^\s*(data|:)/.test(text)) return await readStream(new Response(text).body!, options.onProgress);
     return readCompletion(parseJson(text));
   } catch (error) {
     if (error instanceof AiError || (error instanceof DOMException && error.name === "AbortError")) throw error;

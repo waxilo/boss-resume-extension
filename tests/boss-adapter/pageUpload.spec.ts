@@ -211,6 +211,31 @@ describe("uploadResumeInPage", () => {
     await uploadResumeInPage({ ...plan(), templateId: "tpl-local" });
     expect(calls.find((c) => c.path.endsWith("syncfrombosszp.json"))!.params.get("templateId")).toBe("tpl-local");
   });
+
+  it("项目经历按至今上传，并回读核对担任角色", async () => {
+    const doc = createBlankResume({ createId: () => "r2" });
+    doc.title = "项目简历";
+    doc.profile = { name: "张三" };
+    doc.projects = [{ localId: "p1", projectName: "项目甲", role: "ai全栈开发工程师", startDate: "2024-05", isCurrent: true, description: "描述" }];
+    const built = buildUploadPlan(doc);
+    expect(built.projects[0]).toMatchObject({ roleName: "ai全栈开发工程师", current: true, end: undefined });
+
+    const calls = setup({
+      "/wapi/zpcvresume/myresume/query.json": ok({
+        profileVO: { sort: [1001] },
+        workExpVOList: [],
+        projectExpVOList: [{ id: "p-tpl", name: "项目甲", roleName: "" }],
+        eduExpVOList: [],
+      }),
+    });
+    const result = await uploadResumeInPage(built);
+    const save = calls.find((c) => c.path.endsWith("projectexp/save.json"))!.params;
+    expect(save.get("roleName")).toBe("ai全栈开发工程师");
+    expect(save.get("endDateStr")).toBe("至今");
+    expect(save.get("isToday")).toBe("true");
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.warnings.join("\n")).toContain("担任角色");
+  });
 });
 
 describe("cvResumeTaskInPage", () => {

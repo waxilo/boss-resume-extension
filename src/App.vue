@@ -57,6 +57,8 @@ const professionalSkillsText = computed({
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let suspendAutoSave = false;
 let ignoreNextChange = false;
+/** 每次用户改动 +1：保存是异步的，回来时用它判断这批内容是否已经被改过。 */
+let editRevision = 0;
 const BOSS_RESUME_URL = "https://cv.zhipin.com/my-resumes/";
 
 const fetching = ref(false);
@@ -238,8 +240,10 @@ async function markUploaded(localId: string, cvId: string, complete = true): Pro
   await repository.save(stored);
   if (current.value?.localId === localId) {
     ignoreNextChange = true;
+    // 用普通对象副本改字段：直接展开响应式对象会把嵌套引用变成代理，
+    // 之后 structuredClone 保存会失败。
     current.value = {
-      ...current.value,
+      ...structuredClone(toRaw(current.value)),
       bossCvId: cvId,
       lastBossUploadedAt: stored.lastBossUploadedAt,
       syncState: stored.syncState,
@@ -467,6 +471,7 @@ async function saveNow(): Promise<void> {
   if (!current.value) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveState.value = "saving";
+  const revision = editRevision;
   const document = structuredClone(toRaw(current.value));
   document.updatedAt = new Date().toISOString();
   document.professionalSkills = splitSkillItems(document.professionalSkills);
@@ -475,10 +480,16 @@ async function saveNow(): Promise<void> {
   try {
     await repository.save(document);
     if (current.value?.localId === document.localId) {
-      ignoreNextChange = true;
-      current.value = document;
+      if (editRevision === revision) {
+        ignoreNextChange = true;
+        current.value = document;
+        saveState.value = "saved";
+      } else {
+        // 写盘期间用户又改了东西：内存里的是更新的版本，别用旧快照盖回去；
+        // 那次改动已经排了下一轮自动保存。
+        saveState.value = "unsaved";
+      }
     }
-    saveState.value = "saved";
     await loadList();
   } catch (error) {
     toast({ title: "保存到本地失败", tone: "error", lines: [error instanceof Error ? error.message : "浏览器本地存储不可用，请稍后重试。"] });
@@ -492,6 +503,7 @@ function scheduleSave(): void {
     return;
   }
   if (!current.value || suspendAutoSave) return;
+  editRevision += 1;
   if (saveTimer) clearTimeout(saveTimer);
   saveState.value = "unsaved";
   saveTimer = setTimeout(() => void saveNow(), 800);

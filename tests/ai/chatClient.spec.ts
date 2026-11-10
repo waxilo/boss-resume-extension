@@ -85,6 +85,22 @@ describe("chatJson", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "Invalid proxy API key." } }, { status: 401 })));
     await expect(chatJson(settings, [])).rejects.toThrow("API Key 无效，请到 AI 设置里重新填写：Invalid proxy API key.");
   });
+
+  it("流式过程中回报累计字数，供界面显示进度", async () => {
+    stubSse([
+      chunk({ role: "assistant", content: "" }),
+      chunk({ content: '{"reply":"好' }),
+      chunk({ content: '的","resume":null}' }),
+      chunk({}, "stop"),
+      "data: [DONE]\n\n",
+    ]);
+    const progress: Array<[number, string]> = [];
+    await chatJson(settings, [{ role: "user", content: "hi" }], {
+      onProgress: (received, text) => progress.push([received, text]),
+    });
+    expect(progress.length).toBeGreaterThan(0);
+    expect(progress.at(-1)).toEqual([28, '{"reply":"好的","resume":null}']);
+  });
 });
 
 describe("extractJsonObject", () => {

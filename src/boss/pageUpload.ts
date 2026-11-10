@@ -313,6 +313,18 @@ export async function uploadResumeInPage(plan: UploadPlan): Promise<BossUploadRe
       const plain = (value: unknown) => typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
       if (plain(final.skills) !== plain(plan.professionalSkills.text)) warnings.push("专业技能：BOSS 回读内容与本地不一致，请到直聘简历里核对");
       if (isRecord(final.profileVO) && final.profileVO.name !== plan.profile.name) warnings.push("BOSS 上的姓名与本地不一致，请到直聘简历里核对");
+      // 项目名 + 担任角色：接口返回 code 0 不代表字段真的写进去了，按名称配对回读。
+      const projects = Array.isArray(final.projectExpVOList) ? final.projectExpVOList.filter(isRecord) : [];
+      const byName = new Map(projects.map((item) => [plain(item.name), item]));
+      for (const project of plan.projects) {
+        const remote = byName.get(plain(project.name));
+        if (!remote) continue;
+        if (plain(remote.roleName) !== plain(project.roleName)) {
+          warnings.push(
+            `项目经历「${project.name}」的担任角色：BOSS 上是「${plain(remote.roleName) || "空"}」，本地是「${project.roleName || "空"}」，请到直聘简历里核对`,
+          );
+        }
+      }
     }
 
     return { ok: true, cvId, editUrl: editUrlOf(cvId), created, warnings };

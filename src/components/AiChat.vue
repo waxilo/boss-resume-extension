@@ -38,9 +38,72 @@ const input = ref("");
 const busy = ref(false);
 /** 等待中的气泡文案：读链接时和等模型时不一样。 */
 const progress = ref("");
+/** 本轮请求已等待的秒数、距最后一次收到数据的秒数、已收到的正文字数。 */
+const elapsed = ref(0);
+const idle = ref(0);
+const received = ref(0);
+/** 还没解析完的 JSON 正文，用来看模型是否在正常输出。 */
+const streamText = ref("");
 const listEl = ref<HTMLElement>();
 let controller: AbortController | undefined;
+let ticker: number | undefined;
+let lastActivity = 0;
+/** 每次「新会话」+1：在途请求回来时据此判断结果是否已经作废。 */
+let sessionId = 0;
 let seq = 0;
+
+/** 流式正文里已经到达的 reply 字段：边生成边显示，用户能直接看到模型在写什么。 */
+const pendingReply = computed(() => partialReply(streamText.value));
+/** 超过这个秒数没有新输出，就把「仍在等待」明确写出来。 */
+const STALL_SECONDS = 45;
+const stalled = computed(() => busy.value && idle.value >= STALL_SECONDS);
+
+/** 从还没生成完的 JSON 里取出 "reply" 字符串已到达的部分。 */
+function partialReply(text: string): string {
+  const match = /"reply"\s*:\s*"/.exec(text);
+  if (!match) return "";
+  let out = "";
+  for (let i = match.index + match[0].length; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === '"') break;
+    if (char !== "\\") {
+      out += char;
+      continue;
+    }
+    const next = text[i + 1];
+    if (next === undefined) break;
+    if (next === "n") out += "\n";
+    else if (next === "t") out += "\t";
+    else if (next !== "r" && next !== "u") out += next;
+    else if (next === "u") {
+      const hex = text.slice(i + 2, i + 6);
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) break;
+      out += String.fromCharCode(parseInt(hex, 16));
+      i += 4;
+    }
+    i += 1;
+  }
+  return out.trimStart();
+}
+
+function startTicker(): void {
+  stopTicker();
+  const started = Date.now();
+  lastActivity = started;
+  elapsed.value = 0;
+  idle.value = 0;
+  received.value = 0;
+  streamText.value = "";
+  ticker = window.setInterval(() => {
+    elapsed.value = Math.floor((Date.now() - started) / 1000);
+    idle.value = Math.floor((Date.now() - lastActivity) / 1000);
+  }, 1000);
+}
+
+function stopTicker(): void {
+  if (ticker) window.clearInterval(ticker);
+  ticker = undefined;
+}
 
 const ready = computed(() => isAiReady(props.settings));
 
@@ -157,9 +220,26 @@ function clearMaterials(): void {
 /** 切换到另一份简历时清空对话，避免把上一份的上下文带过去。 */
 watch(() => props.resume.localId, () => {
   controller?.abort();
+  sessionId += 1;
   entries.value = [];
 });
-onBeforeUnmount(() => controller?.abort());
+onBeforeUnmount(() => {
+  controller?.abort();
+  stopTicker();
+});
+
+/** 新会话：清空对话并中止在途请求；返回时结果已作废，不会写回。 */
+function newSession(): void {
+  controller?.abort();
+  sessionId += 1;
+  stopTicker();
+  busy.value = false;
+  progress.value = "";
+  entries.value = [];
+  input.value = "";
+  pendingImages.value = [];
+  controller = undefined;
+}
 
 function push(entry: Omit<ChatEntry, "id">): void {
   entries.value.push({ id: ++seq, ...entry });
@@ -233,14 +313,27 @@ async function send(text = input.value): Promise<void> {
   input.value = "";
   pendingImages.value = [];
   busy.value = true;
+  startTicker();
   controller = new AbortController();
+  const mySession = sessionId;
   let before: BossResumeDocument;
   const links = extractUrls(prompt);
   try {
     before = cloneResume(props.resume);
     if (links.length) await readLinks(links);
+    if (mySession !== sessionId) return;
     progress.value = "AI 正在修改简历…";
-    const result = await askResumeAssistant(props.settings, before, past, prompt, { images, materials: materials.value, signal: controller.signal });
+    const result = await askResumeAssistant(props.settings, before, past, prompt, {
+      images,
+      materials: materials.value,
+      signal: controller.signal,
+      onProgress: (chars, text) => {
+        received.value = chars;
+        streamText.value = text;
+        lastActivity = Date.now();
+      },
+    });
+    if (mySession !== sessionId) return;
     if (result.resume) {
       emit("apply", result.resume);
       push({ role: "assistant", content: result.reply, changes: summarizeChanges(result.changes), before });
@@ -248,12 +341,16 @@ async function send(text = input.value): Promise<void> {
       push({ role: "assistant", content: result.reply });
     }
   } catch (error) {
+    if (mySession !== sessionId) return;
     if (error instanceof DOMException && error.name === "AbortError") push({ role: "error", content: "已停止" });
     else push({ role: "error", content: error instanceof AiError ? error.message : "AI 请求失败，请重试" });
   } finally {
-    busy.value = false;
-    progress.value = "";
-    controller = undefined;
+    if (mySession === sessionId) {
+      stopTicker();
+      busy.value = false;
+      progress.value = "";
+      controller = undefined;
+    }
   }
 }
 
@@ -285,7 +382,10 @@ function useSuggestion(text: string): void {
         <h2>AI 编辑</h2>
         <p>说明要求，AI 直接改整份简历，每轮可撤销。</p>
       </div>
-      <button class="button button--quiet" type="button" @click="emit('openSettings')">{{ ready ? settings.model : "未配置" }} · 设置</button>
+      <div class="ai-chat-head-actions">
+        <button v-if="entries.length || busy" class="button button--quiet" type="button" @click="newSession">新会话</button>
+        <button class="button button--quiet" type="button" @click="emit('openSettings')">{{ ready ? settings.model : "未配置" }} · 设置</button>
+      </div>
     </header>
 
     <section class="ai-materials" aria-label="补充材料">
@@ -335,7 +435,16 @@ function useSuggestion(text: string): void {
             <button v-else class="ai-undo" type="button" :disabled="busy" @click="undo(entry)">撤销这次修改</button>
           </div>
         </div>
-        <div v-if="busy" class="ai-msg ai-msg--assistant ai-msg--pending"><p>{{ progress || "AI 正在修改简历…" }}</p></div>
+        <div v-if="busy" class="ai-msg ai-msg--assistant ai-msg--pending">
+          <p>
+            {{ progress || "AI 正在修改简历…" }}<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </p>
+          <p v-if="pendingReply" class="ai-pending-preview">{{ pendingReply }}</p>
+          <p class="ai-pending-meta">
+            已等待 {{ elapsed }} 秒<template v-if="received"> · 已接收 {{ received }} 字</template>
+            <span v-if="stalled" class="ai-pending-warn"> · {{ STALL_SECONDS }} 秒没有新输出，仍在等待（可点「停止」重试）</span>
+          </p>
+        </div>
       </div>
 
       <form class="ai-input" @submit.prevent="send()">

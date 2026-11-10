@@ -77,6 +77,8 @@ export interface AiAskOptions {
   /** 当前用户消息附带的图片，使用 OpenAI 兼容的视觉输入格式。 */
   images?: AiImage[];
   signal?: AbortSignal;
+  /** 流式进度：已收到的正文字数与累计正文。 */
+  onProgress?: (received: number, text: string) => void;
 }
 
 function userContent(input: string, images: AiImage[]): ChatContent {
@@ -99,7 +101,10 @@ export async function askResumeAssistant(
     ...history.slice(-HISTORY_LIMIT),
     { role: "user", content: userContent(input, options.images ?? []) },
   ];
-  const { text: rawText, json: raw } = await chatReply(settings, messages, { signal: options.signal });
+  const { text: rawText, json: raw } = await chatReply(settings, messages, {
+    signal: options.signal,
+    onProgress: options.onProgress,
+  });
   // 纯问答时模型常直接回一段文字而不套 json：当作回复展示，不改简历
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { reply: normalizeAiText(rawText), changes: [] };
   const { reply, resume: patch } = raw as { reply?: unknown; resume?: unknown };
